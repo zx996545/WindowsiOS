@@ -1,0 +1,77 @@
+name: Build WindowsiOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/main.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Check environment
+        run: |
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Install dependencies
+        run: |
+          brew install xcodegen meson ninja pkg-config libslirp llvm lld
+
+      - name: Build iOS dependencies
+        run: |
+          bash scripts/build_ios_deps.sh
+
+      - name: Build virtual machine engine
+        run: |
+          make -j4 ios-lib
+
+      - name: Generate Xcode project
+        run: |
+          xcodegen generate --spec ios/project.yml
+
+      - name: Build unsigned application
+        run: |
+          xcodebuild \
+            -project ios/WindowsiOS.xcodeproj \
+            -scheme WindowsiOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p output/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/WindowsiOS.app output/Payload/
+          cd output
+          zip -qry WindowsiOS-unsigned.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WindowsiOS-unsigned
+          path: output/WindowsiOS-unsigned.ipa
+
+      - name: Upload dependency logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: work/ios_deps_build/*.log
+          if-no-files-found: ignore
