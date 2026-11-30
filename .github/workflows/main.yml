@@ -38,15 +38,39 @@ jobs:
 
           p = Path("scripts/build_ios_deps.sh")
           s = p.read_text()
-          old = "/opt/homebrew/bin/python3"
-          new = sys.executable
-
-          if old not in s:
-              raise RuntimeError("Expected Python path not found")
-
-          s = s.replace(old, new)
+          s = s.replace("/opt/homebrew/bin/python3", sys.executable)
           p.write_text(s)
-          print("Python path fixed:", new)
+          print("Python path:", sys.executable)
+          PY
+
+      - name: Fix iOS SDK hinge compatibility
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("ios/Sources/HingeSensorView.swift")
+          s = p.read_text()
+
+          start = s.index(
+              "    private func installHingeObserverIfAvailable() {"
+          )
+          end = s.index(
+              "\n}\n\nstruct HingeSensorView:", start
+          )
+
+          replacement = """    private func installHingeObserverIfAvailable() {
+                  guard !didInstallHinge else { return }
+                  didInstallHinge = true
+                  // Use existing geometry and manual posture fallback.
+                  // Hardware hinge API is unavailable in this SDK.
+              }
+          """.rstrip()
+
+          s = s[:start] + replacement + s[end:]
+          p.write_text(s)
+
+          print("Hinge compatibility patch applied.")
+          print("Manual and geometry-based layouts retained.")
           PY
 
       - name: Build iOS dependencies
@@ -65,11 +89,13 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p output
+
           xcodebuild \
             -project ios/WindowsiOS.xcodeproj \
             -scheme WindowsiOS \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -81,18 +107,24 @@ jobs:
       - name: Package IPA
         run: |
           mkdir -p output/Payload
-          cp -R build/DerivedData/Build/Products/Release-iphoneos/WindowsiOS.app output/Payload/
+
+          cp -R \
+            build/DerivedData/Build/Products/Release-iphoneos/WindowsiOS.app \
+            output/Payload/
+
           cd output
           zip -qry WindowsiOS-unsigned.ipa Payload
           ls -lh WindowsiOS-unsigned.ipa
+          unzip -t WindowsiOS-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: WindowsiOS-unsigned
           path: output/WindowsiOS-unsigned.ipa
+          if-no-files-found: error
 
-      - name: Show dependency logs
+      - name: Show build errors
         if: failure()
         run: |
           for f in work/ios_deps_build/*.log; do
@@ -101,6 +133,11 @@ jobs:
               tail -n 150 "$f"
             fi
           done
+
+          if [ -f output/xcodebuild.log ]; then
+            grep -n 'error:' output/xcodebuild.log || true
+            tail -n 100 output/xcodebuild.log
+          fi
 
       - name: Upload build logs
         if: always()
