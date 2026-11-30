@@ -30,6 +30,25 @@ jobs:
         run: |
           brew install xcodegen meson ninja pkg-config libslirp llvm lld
 
+      - name: Fix Python path for Intel Mac
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          p = Path("scripts/build_ios_deps.sh")
+          s = p.read_text()
+          old = "/opt/homebrew/bin/python3"
+          new = sys.executable
+
+          if old not in s:
+              raise RuntimeError("Expected Python path not found")
+
+          s = s.replace(old, new)
+          p.write_text(s)
+          print("Python path fixed:", new)
+          PY
+
       - name: Build iOS dependencies
         run: |
           bash scripts/build_ios_deps.sh
@@ -90,5 +109,6 @@ jobs:
           name: build-logs
           path: |
             work/ios_deps_build/*.log
+            work/ios_deps_build/src/**/meson-logs/meson-log.txt
             output/xcodebuild.log
           if-no-files-found: ignore
