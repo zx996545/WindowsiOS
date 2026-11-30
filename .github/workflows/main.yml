@@ -11,8 +11,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: macos-26
+    timeout-minutes: 90
 
     steps:
       - name: Checkout source
@@ -21,8 +21,10 @@ jobs:
       - name: Check environment
         run: |
           uname -m
+          sw_vers
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
+          df -h
 
       - name: Install dependencies
         run: |
@@ -34,7 +36,7 @@ jobs:
 
       - name: Build virtual machine engine
         run: |
-          make -j4 ios-lib
+          make -j3 ios-lib
 
       - name: Generate Xcode project
         run: |
@@ -42,6 +44,8 @@ jobs:
 
       - name: Build unsigned application
         run: |
+          set -o pipefail
+          mkdir -p output
           xcodebuild \
             -project ios/WindowsiOS.xcodeproj \
             -scheme WindowsiOS \
@@ -53,7 +57,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
-            build
+            build 2>&1 | tee output/xcodebuild.log
 
       - name: Package IPA
         run: |
@@ -61,6 +65,7 @@ jobs:
           cp -R build/DerivedData/Build/Products/Release-iphoneos/WindowsiOS.app output/Payload/
           cd output
           zip -qry WindowsiOS-unsigned.ipa Payload
+          ls -lh WindowsiOS-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
@@ -68,10 +73,22 @@ jobs:
           name: WindowsiOS-unsigned
           path: output/WindowsiOS-unsigned.ipa
 
-      - name: Upload dependency logs
+      - name: Show dependency logs
+        if: failure()
+        run: |
+          for f in work/ios_deps_build/*.log; do
+            if [ -f "$f" ]; then
+              echo "===== $f ====="
+              tail -n 150 "$f"
+            fi
+          done
+
+      - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-logs
-          path: work/ios_deps_build/*.log
+          path: |
+            work/ios_deps_build/*.log
+            output/xcodebuild.log
           if-no-files-found: ignore
